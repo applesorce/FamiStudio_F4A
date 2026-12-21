@@ -321,6 +321,12 @@ FAMISTUDIO_USE_ARPEGGIO          = 1
     FAMISTUDIO_EXP_S5B = 0
 .endif
 
+; [F4A] BEGIN : F4A (Famicom 4-bit ADPCM) sample channel. One extra channel after the (optional) EPSM channels.
+.ifndef FAMISTUDIO_EXP_F4A
+    FAMISTUDIO_EXP_F4A = 0
+.endif
+; [F4A] END
+
 .ifndef FAMISTUDIO_EXP_FDS
     FAMISTUDIO_EXP_FDS = 0
 .endif
@@ -515,7 +521,7 @@ FAMISTUDIO_EXP_EPSM_CHANNELS    = 0
 .endif
 FAMISTUDIO_NUM_ENVELOPES        = (3+3+2+3)+(3+3+3)+(2+2+2+2+2+2)+(3)+(3+3)+(3+3+3+3+3+3+3+3)+(4+4+4)+(FAMISTUDIO_EXP_EPSM_SSG_CHN_CNT * 4) + (FAMISTUDIO_EXP_EPSM_FM_CHN_CNT * 2)
 FAMISTUDIO_NUM_PITCH_ENVELOPES  = (3)+(3)+(6)+(1)+(2)+(8)+(3)+(FAMISTUDIO_EXP_EPSM_SSG_CHN_CNT + FAMISTUDIO_EXP_EPSM_FM_CHN_CNT)
-FAMISTUDIO_NUM_CHANNELS         = (5)+(3)+(6)+(1)+(2)+(8)+(3)+(FAMISTUDIO_EXP_EPSM_CHANNELS)
+FAMISTUDIO_NUM_CHANNELS         = (5)+(3)+(6)+(1)+(2)+(8)+(3)+(FAMISTUDIO_EXP_EPSM_CHANNELS)+(FAMISTUDIO_EXP_F4A)
 FAMISTUDIO_NUM_DUTY_CYCLES      = (3)+(3)+(0)+(0)+(2)+(0)+(0)+(0)
 ; [MULTI] END
 
@@ -739,6 +745,12 @@ FAMISTUDIO_ENV_NOISE_IDX_OFF     = 3
 .endif
 ; [MULTI] END
 
+; [F4A] BEGIN : The F4A channel is always the last one (after the EPSM channels, if any).
+.if FAMISTUDIO_EXP_F4A
+    FAMISTUDIO_F4A_CH_IDX = 28 + FAMISTUDIO_EXP_EPSM_CHANNELS
+.endif
+; [F4A] END
+
 ; [MULTI] BEGIN : Mask of active expansions.
 FAMISTUDIO_EXP_VRC6_MASK = $01
 FAMISTUDIO_EXP_VRC7_MASK = $02
@@ -747,6 +759,7 @@ FAMISTUDIO_EXP_MMC5_MASK = $08
 FAMISTUDIO_EXP_N163_MASK = $10
 FAMISTUDIO_EXP_S5B_MASK  = $20
 FAMISTUDIO_EXP_EPSM_MASK = $40
+FAMISTUDIO_EXP_F4A_MASK  = $80 ; [F4A]
 ; [MULTI] END
 
 ; [MULTI] TODO : Make the real sound engine like this.
@@ -959,6 +972,10 @@ famistudio_instrument_hi:         .res 1
 famistudio_dpcm_list_lo:          .res 1 ; TODO: Not needed if DPCM support is disabled.
 famistudio_dpcm_list_hi:          .res 1 ; TODO: Not needed if DPCM support is disabled.
 famistudio_dpcm_effect:           .res 1 ; TODO: Not needed if DPCM support is disabled.
+.if FAMISTUDIO_EXP_F4A
+famistudio_f4a_list_lo:           .res 1 ; [F4A]
+famistudio_f4a_list_hi:           .res 1 ; [F4A]
+.endif
 famistudio_pulse1_prev:           .res 1
 famistudio_pulse2_prev:           .res 1
 famistudio_song_speed:            .res 1
@@ -1083,6 +1100,17 @@ FAMISTUDIO_APU_DMC_START  = $4012
 FAMISTUDIO_APU_DMC_LEN    = $4013
 FAMISTUDIO_APU_SND_CHN    = $4015
 FAMISTUDIO_APU_FRAME_CNT  = $4017
+
+; [F4A] BEGIN : F4A registers (YM2608 ADPCM-B registers 00H-0FH mapped 1:1 at $41E0).
+FAMISTUDIO_F4A_CTRL       = $41e0 ; bit7 START, bit4 REPEAT, bit0 RESET.
+FAMISTUDIO_F4A_START_LO   = $41e2
+FAMISTUDIO_F4A_START_HI   = $41e3
+FAMISTUDIO_F4A_END_LO     = $41e4
+FAMISTUDIO_F4A_END_HI     = $41e5
+FAMISTUDIO_F4A_DELTAN_LO  = $41e9
+FAMISTUDIO_F4A_DELTAN_HI  = $41ea
+FAMISTUDIO_F4A_LEVEL      = $41eb
+; [F4A] END
 
 .if FAMISTUDIO_EXP_RAINBOW
 FAMISTUDIO_VRC6_PL1_VOL   = $41a0
@@ -1346,6 +1374,18 @@ famistudio_init:
     lda (@music_data_ptr),y
     sta famistudio_dpcm_list_hi
 
+.if FAMISTUDIO_EXP_F4A
+    ; [F4A] F4A mapping list address (8 bytes per entry).
+    iny
+    lda (@music_data_ptr),y
+    sta famistudio_f4a_list_lo
+    iny
+    lda (@music_data_ptr),y
+    sta famistudio_f4a_list_hi
+    lda #$01 ; RESET
+    sta FAMISTUDIO_F4A_CTRL
+.endif
+
     lda #$80 ; Previous pulse period MSB, to not write it when not changed
     sta famistudio_pulse1_prev
     sta famistudio_pulse2_prev
@@ -1605,7 +1645,11 @@ famistudio_music_play:
         sta @song_list_ptr+0
 
 .if FAMISTUDIO_EXP_FDS || FAMISTUDIO_EXP_VRC7 || FAMISTUDIO_EXP_EPSM || FAMISTUDIO_EXP_N163 || FAMISTUDIO_EXP_S5B
+    .if FAMISTUDIO_EXP_F4A
+    ldy #9 ; [F4A] Song count + instrument ptr + exp instrument ptr + sample ptr + F4A list ptr
+    .else
     ldy #7 ; Song count + instrument ptr + exp instrument ptr + sample ptr
+    .endif
 .else
     ldy #5 ; Song count + instrument ptr + sample ptr
 .endif
@@ -3954,8 +3998,17 @@ famistudio_advance_channel_with_delays:
 
     ; Special case for DPCM, need to stop it manually.
     cpx #4
-    bne @done
+    bne @check_f4a_cut
     jsr famistudio_sample_stop
+
+    @check_f4a_cut:
+    .if FAMISTUDIO_EXP_F4A
+    ; [F4A] Same thing for F4A.
+    cpx #FAMISTUDIO_F4A_CH_IDX
+    bne @done
+    lda #$01 ; RESET
+    sta FAMISTUDIO_F4A_CTRL
+    .endif
     
     @done:
     rts
@@ -5833,7 +5886,11 @@ famistudio_advance_channel:
 .if FAMISTUDIO_CFG_DPCM_SUPPORT
     ; We play/stop DPCM samples immediately.
     cpx #4 
+    .if FAMISTUDIO_EXP_F4A
+    bne @check_f4a_channel
+    .else
     bne @check_attack
+    .endif
         lda famistudio_chn_note+4
         bne @play_sample
         jsr famistudio_sample_stop
@@ -5850,6 +5907,26 @@ famistudio_advance_channel:
                 sta famistudio_chn_note_counter,x
             .endif
             bne @done			
+.endif
+
+.if FAMISTUDIO_EXP_F4A
+    ; [F4A] F4A is like DPCM: the note is the mapping index (+12), played immediately. Note 0 is a stop.
+@check_f4a_channel:
+    cpx #FAMISTUDIO_F4A_CH_IDX
+    bne @check_attack
+        lda famistudio_chn_note,x
+        bne @play_f4a
+        lda #$01 ; RESET
+        sta FAMISTUDIO_F4A_CTRL
+        bne @done ; Always taken.
+        @play_f4a:
+            sec
+            sbc #12 ; Same convention as DPCM.
+            sty @tmp_y1
+            jsr famistudio_f4a_play
+            ldy @tmp_y1
+            ldx #FAMISTUDIO_F4A_CH_IDX
+            bne @done
 .endif
 
 @check_attack:
@@ -6745,6 +6822,7 @@ sample_play:
 
     rts
 
+
 ;======================================================================================================================
 ; FAMISTUDIO_SAMPLE_PLAY_MUSIC (internal)
 ;
@@ -6769,6 +6847,66 @@ famistudio_music_sample_play:
     txa
     jmp sample_play
 
+.endif
+
+.if FAMISTUDIO_EXP_F4A
+;======================================================================================================================
+; FAMISTUDIO_F4A_PLAY (internal) [F4A]
+;
+; Plays an F4A sample from the mapping list. Each entry is 8 bytes : start (u16), end (u16), delta-n (u16), level
+; (u8), control (u8, $80 or $90 for repeat). Preserves r0, r1, r2 and ptr0. Clobbers a, y, r3, ptr1.
+;
+; [in] a: Mapping index.
+;======================================================================================================================
+
+famistudio_f4a_play:
+
+    @sample_index    = famistudio_r3
+    @sample_data_ptr = famistudio_ptr1
+
+    sta @sample_index
+    ldy #0
+    sty @sample_data_ptr+1
+    asl
+    rol @sample_data_ptr+1
+    asl
+    rol @sample_data_ptr+1
+    asl
+    rol @sample_data_ptr+1 ; Will clear carry
+    adc famistudio_f4a_list_lo
+    sta @sample_data_ptr+0
+    lda @sample_data_ptr+1
+    adc famistudio_f4a_list_hi
+    sta @sample_data_ptr+1
+
+    lda #$01 ; RESET, restarts the sample from scratch.
+    sta FAMISTUDIO_F4A_CTRL
+
+    ldy #0
+    lda (@sample_data_ptr),y
+    sta FAMISTUDIO_F4A_START_LO
+    iny
+    lda (@sample_data_ptr),y
+    sta FAMISTUDIO_F4A_START_HI
+    iny
+    lda (@sample_data_ptr),y
+    sta FAMISTUDIO_F4A_END_LO
+    iny
+    lda (@sample_data_ptr),y
+    sta FAMISTUDIO_F4A_END_HI
+    iny
+    lda (@sample_data_ptr),y
+    sta FAMISTUDIO_F4A_DELTAN_LO
+    iny
+    lda (@sample_data_ptr),y
+    sta FAMISTUDIO_F4A_DELTAN_HI
+    iny
+    lda (@sample_data_ptr),y
+    sta FAMISTUDIO_F4A_LEVEL
+    iny
+    lda (@sample_data_ptr),y
+    sta FAMISTUDIO_F4A_CTRL ; START.
+    rts
 .endif
 
 .if FAMISTUDIO_CFG_SFX_SUPPORT
@@ -7270,6 +7408,9 @@ famistudio_channel_to_volume_env:
     .byte FAMISTUDIO_EPSM_CH8_ENVS+FAMISTUDIO_ENV_VOLUME_OFF
 .endif
 .endif
+.if FAMISTUDIO_EXP_F4A
+    .byte $ff ; F4A
+.endif
 
 .if FAMISTUDIO_USE_ARPEGGIO
 ; For a given channel, returns the index of the arpeggio envelope.
@@ -7343,6 +7484,9 @@ famistudio_channel_to_arpeggio_env:
     .byte FAMISTUDIO_EPSM_CH8_ENVS+FAMISTUDIO_ENV_NOTE_OFF
 .endif ; FAMISTUDIO_EXP_EPSM_ENV_CNT > 8
 .endif ; FAMISTUDIO_EXP_EPSM
+.if FAMISTUDIO_EXP_F4A
+    .byte $ff ; F4A
+.endif
 .endif ; FAMISTUDIO_USE_ARPEGGIO
 
 .if FAMISTUDIO_USE_SLIDE_NOTES
@@ -7418,6 +7562,9 @@ famistudio_channel_to_slide:
     .byte FAMISTUDIO_EPSM_CH8_PITCH_ENV_IDX
 .endif ; FAMISTUDIO_EXP_EPSM_ENV_CNT > 8
 .endif ; FAMISTUDIO_EXP_EPSM
+.if FAMISTUDIO_EXP_F4A
+    .byte $ff ; F4A
+.endif
 .endif
 
 ; [MULTI] BEGIN : Additionnal lookup tables to handle multiple expansions.
@@ -7779,6 +7926,9 @@ famistudio_channel_to_pitch_env:
     .byte FAMISTUDIO_EPSM_CH8_PITCH_ENV_IDX
 .endif ; FAMISTUDIO_EXP_EPSM_ENV_CNT > 8
 .endif ; FAMISTUDIO_EXP_EPSM
+.if FAMISTUDIO_EXP_F4A
+    .byte $ff ; F4A
+.endif
 
 .if FAMISTUDIO_USE_DUTYCYCLE_EFFECT
 ; For a given channel, returns the index of the duty cycle in the "famistudio_duty_cycle" array.
