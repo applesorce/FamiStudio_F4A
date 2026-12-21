@@ -36,6 +36,11 @@ namespace FamiStudio
         private Dictionary<Envelope, string> instrumentArpeggioNames = new Dictionary<Envelope, string>();
         private Dictionary<Instrument, int> instrumentIndices = new Dictionary<Instrument, int>();
         private Dictionary<DPCMSampleMapping, int> sampleMappingIndices = new Dictionary<DPCMSampleMapping, int>();
+        private Dictionary<F4AMappingKey, int> f4aMappingIndices = new Dictionary<F4AMappingKey, int>(); // F4A
+        private F4ALayout f4aLayout;
+
+        // Layout of the F4A (ADPCM) data. If not set, it is built from the project when needed.
+        public F4ALayout F4ALayout { get => f4aLayout; set => f4aLayout = value; }
         private string noArpeggioEnvelopeName;
 
         private int kernel = FamiToneKernel.FamiStudio;
@@ -244,6 +249,13 @@ namespace FamiStudio
             }
 
             lines.Add($"\t{dw} {llp}samples-{(kernel == FamiToneKernel.FamiTone2 ? 3 : (project.SoundEngineUsesDpcmBankSwitching ? 5 : 4))}");
+
+            if (project.UsesF4AExpansion)
+            {
+                // F4A mapping list, entry indices start at 1 (like DPCM), 8 bytes per entry.
+                lines.Add($"\t{dw} {llp}f4a_mappings-8");
+                size += 2;
+            }
 
             for (int i = 0; i < project.Songs.Count; i++)
             {
@@ -623,7 +635,7 @@ namespace FamiStudio
             {
                 var instrument = project.Instruments[i];
 
-                if (!project.IsInstrumentUsedByOtherChannelThanDPCM(instrument))
+                if (instrument.IsF4A || !project.IsInstrumentUsedByOtherChannelThanDPCM(instrument))
                 {
                     continue;
                 }
@@ -864,6 +876,80 @@ namespace FamiStudio
             foreach (var kv in vibToCrc)
             {
                 vibratoEnvelopeNames[kv.Key] = $"{llp}env{uniqueEnvelopes.IndexOfKey(kv.Value)}";
+            }
+
+            return size;
+        }
+
+        // Gathers the unique F4A mappings used by the songs. The index of a mapping in the list is its note value.
+        private bool GatherF4AMappings()
+        {
+            if (f4aLayout == null)
+            {
+                f4aLayout = F4AExport.BuildLayout(project);
+                if (f4aLayout == null)
+                    return false;
+            }
+
+            f4aMappingIndices.Clear();
+
+            foreach (var song in project.Songs)
+            {
+                var channel = song.GetChannelByType(ChannelType.F4A);
+
+                for (var it = channel.GetSparseNoteIterator(song.StartLocation, song.EndLocation, NoteFilter.Musical); !it.Done; it.Next())
+                {
+                    var mapping = it.Note.Instrument?.GetF4AMapping(it.Note.Value);
+
+                    if (mapping != null && mapping.Sample != null && f4aLayout.Entries.ContainsKey(mapping.Sample.Id))
+                    {
+                        var key = new F4AMappingKey { Sample = mapping.Sample, DeltaN = mapping.DeltaN, Level = mapping.Level, Loop = mapping.Loop };
+
+                        if (!f4aMappingIndices.ContainsKey(key))
+                        {
+                            if (f4aMappingIndices.Count >= MaxDPMCSampleMappingsExt)
+                            {
+                                Log.LogMessage(LogSeverity.Error, $"The limit of {MaxDPMCSampleMappingsExt} unique F4A sample mappings has been reached. Some samples will not be played correctly.");
+                                break;
+                            }
+
+                            f4aMappingIndices.Add(key, 0);
+                        }
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        // Entries are 8 bytes : start (u16), end (u16), Delta-N (u16), level (u8), control (u8, START with optional REPEAT).
+        private int OutputF4AMappings()
+        {
+            var size = 0;
+
+            if (project.UsesF4AExpansion)
+            {
+                lines.Add($"{llp}f4a_mappings:");
+
+                var keys = new List<F4AMappingKey>(f4aMappingIndices.Keys);
+                var noteValue = SingleByteNoteMin + 1;
+
+                for (int i = 0; i < keys.Count; i++)
+                {
+                    var key    = keys[i];
+                    var entry  = f4aLayout.Entries[key.Sample.Id];
+                    var deltaN = key.DeltaN != 0 ? key.DeltaN : entry.DeltaN;
+                    var ctl    = key.Loop ? 0x90 : 0x80;
+
+                    lines.Add($"\t{dw} {entry.Start},{entry.End},{deltaN} ; {i:x2} {key.Sample.Name}");
+                    lines.Add($"\t{db} {Math.Min(255, Math.Max(0, key.Level))},{ctl}");
+                    size += 8;
+
+                    f4aMappingIndices[key] = noteValue & 0xff;
+                    noteValue++;
+                }
+
+                lines.Add("");
             }
 
             return size;
@@ -1448,7 +1534,7 @@ namespace FamiStudio
                                     // TODO: Remove note entirely after a slide that matches the next note with no attack.
                                     channelData.Add($"{hexp}{OpcodeDisableAttack:x2}+");
                                 }
-                                else if (!channel.IsDpcmChannel)
+                                else if (!channel.IsDpcmChannel && !channel.IsF4AChannel)
                                 {
                                     // If there FDS speed/depth was previously overridden (but is not this frame) and we have an attack,
                                     // we need to rebind the instrument to set the correct speed/depth again. This is pretty wasteful since
@@ -1480,7 +1566,7 @@ namespace FamiStudio
                                     }
                                 }
 
-                                if (note.Instrument != instrument && !channel.IsDpcmChannel)
+                                if (note.Instrument != instrument && !channel.IsDpcmChannel && !channel.IsF4AChannel)
                                 {
                                     // Change saw volume if needed.
                                     if (channel.Type == ChannelType.Vrc6Saw && sawVolume != note.Instrument.Vrc6SawMasterVolume)
@@ -1593,6 +1679,19 @@ namespace FamiStudio
                                             var mapping = note.Instrument.GetDPCMMapping(note.Value);
                                             if (mapping != null)
                                                 sampleMappingIndices.TryGetValue(mapping, out noteValue);
+                                        }
+                                    }
+
+                                    if (channel.IsF4AChannel && note.IsMusical)
+                                    {
+                                        // The note is the index of the mapping in the F4A mapping list (1-based, +12).
+                                        noteValue = SingleByteNoteMin + 1;
+
+                                        if (note.Instrument != null)
+                                        {
+                                            var mapping = note.Instrument.GetF4AMapping(note.Value);
+                                            if (mapping != null)
+                                                f4aMappingIndices.TryGetValue(new F4AMappingKey { Sample = mapping.Sample, DeltaN = mapping.DeltaN, Level = mapping.Level, Loop = mapping.Loop }, out noteValue);
                                         }
                                     }
 
@@ -2146,8 +2245,8 @@ namespace FamiStudio
             {
                 foreach (var channel in song.Channels)
                 {
-                    // DPCM channel doesn;t actually uses real instruments.
-                    if (channel.IsDpcmChannel)
+                    // DPCM and F4A channels don't actually use real instruments.
+                    if (channel.IsDpcmChannel || channel.IsF4AChannel)
                         continue;
 
                     var prevInstrument = (Instrument)null;
@@ -2288,15 +2387,22 @@ namespace FamiStudio
             if (project.UsesEPSMExpansion)
                 MoveAllEnvelopePeriodsOnFirstChannel(project, new[] { ChannelType.EPSMSquare1, ChannelType.EPSMSquare2, ChannelType.EPSMSquare3 });
 
-            if (project.UsesMultipleExpansionAudios)
+            // F4A is only supported by the multi-expansion engine, it needs all the channels of the other expansions too.
+            if (project.UsesMultipleExpansionAudios || project.UsesF4AExpansion)
             {
                 Debug.Assert(kernel == FamiToneKernel.FamiStudio);
 
                 // HACK : We always pretend to have 8 channels to keep the driver code simple.
-                if (project.UsesEPSMExpansion)
-                    project.SetExpansionAudioMask(ExpansionType.AllMask, 8, false);
-                else
-                    project.SetExpansionAudioMask(ExpansionType.AllMask & ~(ExpansionType.EPSMMask), 8, false);
+                var multiMask = project.UsesEPSMExpansion ? ExpansionType.AllMask : (ExpansionType.AllMask & ~(ExpansionType.EPSMMask));
+                if (project.UsesF4AExpansion)
+                    multiMask |= ExpansionType.F4AMask;
+                project.SetExpansionAudioMask(multiMask, 8, false);
+            }
+
+            if (project.UsesF4AExpansion)
+            {
+                foreach (var song in project.Songs)
+                    song.GetChannelByType(ChannelType.F4A).RemoveF4ANotesWithoutMapping();
             }
 
             if (kernel == FamiToneKernel.FamiStudio)
@@ -2404,10 +2510,14 @@ namespace FamiStudio
             CleanupEnvelopes();
             GatherDPCMMappings(dmcExportMode, exportUnusedMappings);
 
+            if (project.UsesF4AExpansion && !GatherF4AMappings())
+                return false;
+
             var dmcSizes     = OutputDPCMSamples(filename, dmcFilename, maxDpcmBankSize);
             var headerSize   = OutputHeader(separateSongs);
             var instSize     = OutputInstruments();
             var mappingsSize = OutputDPCMMappings();
+            mappingsSize    += OutputF4AMappings();
             var tempoSize    = OutputTempoEnvelopes();
 
             if (log)
@@ -2601,7 +2711,7 @@ namespace FamiStudio
             foreach (var pair in labelsToPatch)
             {
                 int val;
-                if (pair.Item1.Contains("@samples-"))
+                if (pair.Item1.Contains("@samples-") || pair.Item1.Contains("@f4a_mappings-"))
                 {
                     var splits = pair.Item1.Split('-');
                     val = labels[splits[0]];

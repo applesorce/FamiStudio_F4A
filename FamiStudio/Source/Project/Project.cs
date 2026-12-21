@@ -1326,6 +1326,16 @@ namespace FamiStudio
             foreach (var inst in instruments)
             {
                 inst.GetTotalMappedSampleSize(usedSamples);
+
+                // Samples used by F4A instruments must be kept too.
+                if (inst.IsF4A)
+                {
+                    foreach (var mapping in inst.F4AMappings.Values)
+                    {
+                        if (mapping.Sample != null && !usedSamples.Contains(mapping.Sample))
+                            usedSamples.Add(mapping.Sample);
+                    }
+                }
             }
 
             // Preserve ordering in case sorting isnt enabled.
@@ -1568,6 +1578,7 @@ namespace FamiStudio
             if (removeUnusedSamples)
             {
                 UnmapUnusedSamples();
+                UnmapUnusedF4ASamples();
                 DeleteUnmappedSamples();
             }
         }
@@ -1948,6 +1959,40 @@ namespace FamiStudio
                         inst.UnmapDPCMSample(note);
                     }
                 }
+            }
+        }
+
+        public void UnmapUnusedF4ASamples()
+        {
+            foreach (var inst in instruments)
+            {
+                if (!inst.IsF4A)
+                    continue;
+
+                var unusedNotes = new HashSet<int>(inst.F4AMappings.Keys);
+
+                foreach (var song in songs)
+                {
+                    var channel = song.GetChannelByType(ChannelType.F4A);
+                    if (channel == null)
+                        continue;
+
+                    for (int p = 0; p < song.Length; p++)
+                    {
+                        var pattern = channel.PatternInstances[p];
+                        if (pattern == null)
+                            continue;
+
+                        foreach (var note in pattern.Notes.Values)
+                        {
+                            if (note.IsMusical && note.Instrument == inst)
+                                unusedNotes.Remove(note.Value);
+                        }
+                    }
+                }
+
+                foreach (var note in unusedNotes)
+                    inst.UnmapF4ASample(note);
             }
         }
 

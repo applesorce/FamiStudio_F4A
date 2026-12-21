@@ -221,6 +221,7 @@
     <Compile Include="Source\Video\VideoEncoderFFmpeg.cs" />
     <Compile Include="Source\Video\VideoEncoderInterface.cs" />
     <Compile Include="Source\ChannelStates\ChannelStateF4A.cs" />
+    <Compile Include="Source\IO\F4AExport.cs" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Nsf\nsf_famistudio_dual.bin" />

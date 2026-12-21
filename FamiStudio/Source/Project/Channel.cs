@@ -1016,6 +1016,15 @@ namespace FamiStudio
                 pattern.DeleteEmptyNotes();
         }
 
+        public void RemoveF4ANotesWithoutMapping()
+        {
+            if (IsF4AChannel)
+            {
+                foreach (var pattern in patterns)
+                    pattern.RemoveF4ANotesWithoutMapping();
+            }
+        }
+
         public void RemoveDpcmNotesWithoutMapping()
         {
             if (IsDpcmChannel)

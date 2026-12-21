@@ -362,7 +362,7 @@ namespace FamiStudio
 
         private void NsfExport(string filename)
         {
-            if (!ValidateExtension(filename, ".nsf"))
+            if (!ValidateExtension(filename, Path.GetExtension(filename.ToLower().Trim()) == ".nsfp" ? ".nsfp" : ".nsf"))
                 return;
 
             var machineString = ParseOption("nsf-export-mode", project.PalMode ? "pal" : "ntsc");

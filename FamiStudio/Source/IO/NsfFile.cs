@@ -148,12 +148,27 @@ namespace FamiStudio
 
                 // In the multiple expansion driver, with EPSM enabled, we run out of RAM and use MMC5 EXRAM
                 // so we need to force enable it here.
-                if (project.UsesMultipleExpansionAudios && project.UsesEPSMExpansion && !project.UsesMmc5Expansion)
+                if ((project.UsesMultipleExpansionAudios || project.UsesF4AExpansion) && project.UsesEPSMExpansion && !project.UsesMmc5Expansion)
                 {
                     project.SetExpansionAudioMask(project.ExpansionAudioMask | ExpansionType.Mmc5Mask);
                 }
 
                 var nsfBytes = new List<byte>();
+
+                // F4A sample data (ADPCM), built once so that all songs share the same layout.
+                var f4aLayout = (F4ALayout)null;
+                if (project.UsesF4AExpansion)
+                {
+                    if (kernel != FamiToneKernel.FamiStudio)
+                    {
+                        Log.LogMessage(LogSeverity.Error, "F4A is only supported by the FamiStudio sound engine.");
+                        return false;
+                    }
+
+                    f4aLayout = F4AExport.BuildLayout(project);
+                    if (f4aLayout == null)
+                        return false;
+                }
 
                 string kernelBinary = "nsf";
                 if (kernel == FamiToneKernel.FamiStudio)
@@ -165,18 +180,22 @@ namespace FamiStudio
                         kernelBinary += "_famitracker";
                     }
 
-                    if (project.UsesSingleExpansionAudio)
+                    if (project.UsesSingleExpansionAudio && !project.UsesF4AExpansion)
                     {
                         kernelBinary += $"_{ExpansionType.InternalNames[project.SingleExpansion].ToLower()}";
                     
                         if (project.UsesN163Expansion)
                             kernelBinary += $"_{project.ExpansionNumN163Channels}ch";
                     }
-                    else if (project.UsesMultipleExpansionAudios)
+                    else if (project.UsesMultipleExpansionAudios || project.UsesF4AExpansion)
                     {
                         var numN163Channels = project.UsesN163Expansion ? project.ExpansionNumN163Channels : 1;
 
                         kernelBinary += $"_multi";
+
+                        if (project.UsesF4AExpansion)
+                            kernelBinary += $"_f4a";
+
                         kernelBinary += $"_n163_{numN163Channels}ch";
 
                         if (project.UsesEPSMExpansion)
@@ -297,7 +316,7 @@ namespace FamiStudio
 
                     var bank = nsfBytes.Count / NsfBankSize;
                     var addr = NsfMemoryStart + (nsfBytes.Count & (NsfBankSize - 1));
-                    var songBytes = new FamitoneMusicFile(kernel, false).GetBytes(project, new int[] { song.Id }, addr, dpcmBankSize, DpcmExportMode.All, false, dpcmBaseAddr, machine);
+                    var songBytes = new FamitoneMusicFile(kernel, false) { F4ALayout = f4aLayout }.GetBytes(project, new int[] { song.Id }, addr, dpcmBankSize, DpcmExportMode.All, false, dpcmBaseAddr, machine);
                     var maxSongAddr = project.UsesSamples ? dpcmBaseAddr : codeBaseAddr;
 
                     if (addr + songBytes.Length > maxSongAddr)
@@ -310,7 +329,7 @@ namespace FamiStudio
                     if (songBytes.Length <= driverBankLeft)
                     {
                         addr = codeBaseAddr + driverBankOffset;
-                        songBytes = new FamitoneMusicFile(kernel, false).GetBytes(project, new int[] { song.Id }, addr, dpcmBankSize, DpcmExportMode.All, false, dpcmBaseAddr, machine);
+                        songBytes = new FamitoneMusicFile(kernel, false) { F4ALayout = f4aLayout }.GetBytes(project, new int[] { song.Id }, addr, dpcmBankSize, DpcmExportMode.All, false, dpcmBaseAddr, machine);
                         for (var j = 0; j < songBytes.Length; j++)
                             nsfBytes[driverBankOffset + j] = songBytes[j];
                         driverBankOffset += songBytes.Length;
@@ -497,9 +516,27 @@ namespace FamiStudio
                     nsfBytes.InsertRange(0, headerBytes);
                 }
 
-                File.WriteAllBytes(filename, nsfBytes.ToArray());
+                if (f4aLayout != null && Path.GetExtension(filename).ToLowerInvariant() == ".nsfp")
+                {
+                    // NSFP container : the NSF and the F4A data (PVI) in a single file.
+                    var pvi  = F4AExport.BuildPvi(f4aLayout);
+                    var nsfp = F4AExport.BuildNsfp(nsfBytes.ToArray(), pvi);
+                    File.WriteAllBytes(filename, nsfp);
+                    Log.LogMessage(LogSeverity.Info, $"NSFP export successful, final file size {nsfp.Length} bytes (NSF {nsfBytes.Count} bytes, F4A data {f4aLayout.Data.Length} bytes).");
+                }
+                else
+                {
+                    File.WriteAllBytes(filename, nsfBytes.ToArray());
+                    Log.LogMessage(LogSeverity.Info, $"NSF export successful, final file size {nsfBytes.Count} bytes.");
 
-                Log.LogMessage(LogSeverity.Info, $"NSF export successful, final file size {nsfBytes.Count} bytes.");
+                    if (f4aLayout != null)
+                    {
+                        // The player finds the F4A data in a PVI file with the same name next to the NSF.
+                        var pviFilename = Path.ChangeExtension(filename, ".pvi");
+                        File.WriteAllBytes(pviFilename, F4AExport.BuildPvi(f4aLayout));
+                        Log.LogMessage(LogSeverity.Info, $"F4A data written to {pviFilename}.");
+                    }
+                }
 #if !DEBUG
             }
             catch (Exception e)

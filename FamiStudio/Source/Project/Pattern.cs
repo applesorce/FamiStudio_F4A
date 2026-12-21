@@ -338,6 +338,25 @@ namespace FamiStudio
             }
         }
 
+        public void RemoveF4ANotesWithoutMapping()
+        {
+            Debug.Assert(Channel.IsF4AChannel);
+
+            var keys = notes.Keys;
+            var vals = notes.Values;
+
+            for (int i = vals.Count - 1; i >= 0; i--)
+            {
+                var note = vals[i];
+                if (note != null && note.IsMusical && (note.Instrument == null || note.Instrument.GetF4AMapping(note.Value) == null))
+                {
+                    note.Clear(true);
+                    if (note.IsEmpty)
+                        notes.Remove(keys[i]);
+                }
+            }
+        }
+
         public void RemoveDpcmNotesWithoutMapping()
         {
             Debug.Assert(Channel.IsDpcmChannel);
