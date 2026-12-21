@@ -40,6 +40,7 @@ namespace FamiStudio
         public bool IsEPSMSquareChannel => ChannelType.IsEPSMSquareChannel(type);
         public bool IsEPSMFmChannel     => ChannelType.IsEPSMFmChannel(type);
         public bool IsEPSMRythmChannel  => ChannelType.IsEPSMRythmChannel(type);
+        public bool IsF4AChannel        => ChannelType.IsF4AChannel(type);
 
         public Channel(Song song, int type, int songLength)
         {
@@ -107,14 +108,15 @@ namespace FamiStudio
             if ((expansionMask & ExpansionType.N163Mask) != 0) count += numN163Channels;
             if ((expansionMask & ExpansionType.S5BMask)  != 0) count += 3;
             if ((expansionMask & ExpansionType.EPSMMask) != 0) count += 15;
+            if ((expansionMask & ExpansionType.F4AMask)  != 0) count += 1;
 
             return count;
         }
 
         public bool SupportsStopNotes     => true;
-        public bool SupportsReleaseNotes  => type != ChannelType.Dpcm;
-        public bool SupportsSlideNotes    => type != ChannelType.Dpcm;
-        public bool SupportsArpeggios     => type != ChannelType.Dpcm;
+        public bool SupportsReleaseNotes  => type != ChannelType.Dpcm && type != ChannelType.F4A;
+        public bool SupportsSlideNotes    => type != ChannelType.Dpcm && type != ChannelType.F4A;
+        public bool SupportsArpeggios     => type != ChannelType.Dpcm && type != ChannelType.F4A;
         public bool SupportsNoAttackNotes => true;
 
         public bool SupportsEffect(int effect)
@@ -122,10 +124,10 @@ namespace FamiStudio
             switch (effect)
             {
                 case Note.EffectVolume:
-                case Note.EffectVolumeSlide: return type != ChannelType.Dpcm;
-                case Note.EffectFinePitch: return type != ChannelType.Noise && type != ChannelType.Dpcm && !IsEPSMRythmChannel;
-                case Note.EffectVibratoSpeed: return type != ChannelType.Noise && type != ChannelType.Dpcm && !IsEPSMRythmChannel;
-                case Note.EffectVibratoDepth: return type != ChannelType.Noise && type != ChannelType.Dpcm && !IsEPSMRythmChannel;
+                case Note.EffectVolumeSlide: return type != ChannelType.Dpcm && type != ChannelType.F4A;
+                case Note.EffectFinePitch: return type != ChannelType.Noise && type != ChannelType.Dpcm && type != ChannelType.F4A && !IsEPSMRythmChannel;
+                case Note.EffectVibratoSpeed: return type != ChannelType.Noise && type != ChannelType.Dpcm && type != ChannelType.F4A && !IsEPSMRythmChannel;
+                case Note.EffectVibratoDepth: return type != ChannelType.Noise && type != ChannelType.Dpcm && type != ChannelType.F4A && !IsEPSMRythmChannel;
                 case Note.EffectFdsModDepth: return type == ChannelType.FdsWave;
                 case Note.EffectFdsModSpeed: return type == ChannelType.FdsWave;
                 case Note.EffectSpeed: return song.UsesFamiTrackerTempo;
@@ -1087,8 +1089,10 @@ namespace FamiStudio
             if ((activeExpansions & ExpansionType.N163Mask) != 0) idx += numN163Channels;
             if (exp == ExpansionType.S5B) return idx;
             if ((activeExpansions & ExpansionType.S5BMask) != 0) idx += 3;
+            if (exp == ExpansionType.EPSM) return idx;
+            if ((activeExpansions & ExpansionType.EPSMMask) != 0) idx += 15;
 
-            Debug.Assert((activeExpansions & ExpansionType.EPSMMask) != 0);
+            Debug.Assert(exp == ExpansionType.F4A && (activeExpansions & ExpansionType.F4AMask) != 0);
 
             return idx; 
         }
@@ -1477,7 +1481,7 @@ namespace FamiStudio
         // have the proper logic to reload an instrument when there is no attack.
         public static bool CanDisableAttack(int channelType, Instrument i1, Instrument i2)
         {
-            if (ChannelType.IsDpcmChannel(channelType))
+            if (ChannelType.IsDpcmChannel(channelType) || ChannelType.IsF4AChannel(channelType))
             {
                 return true;
             }
@@ -1643,7 +1647,8 @@ namespace FamiStudio
         public const int EPSMrythm4 = 41;
         public const int EPSMrythm5 = 42;
         public const int EPSMrythm6 = 43;
-        public const int Count = 44;
+        public const int F4A = 44;
+        public const int Count = 45;
 
         // Use these to display to user
         public static LocalizedString[] LocalizedNames = new LocalizedString[Count];
@@ -1695,6 +1700,7 @@ namespace FamiStudio
             "EPSMRythm4", // EPSM
             "EPSMRythm5", // EPSM
             "EPSMRythm6", // EPSM
+            "F4A", // F4A
         };
 
         // TODO: This is really UI specific, move somewhere else...
@@ -1744,6 +1750,7 @@ namespace FamiStudio
             "ChannelRythm",
             "ChannelRythm",
             "ChannelRythm",
+            "ChannelDPCM",
         };
 
         public static readonly int[] ExpansionTypes =
@@ -1792,6 +1799,7 @@ namespace FamiStudio
             ExpansionType.EPSM,
             ExpansionType.EPSM,
             ExpansionType.EPSM,
+            ExpansionType.F4A,
         };
 
         public static readonly int[] ExpansionChannelIndex =
@@ -1839,7 +1847,8 @@ namespace FamiStudio
             11, // EPSM
             12, // EPSM
             13, // EPSM
-            14 // EPSM
+            14, // EPSM
+            0 // F4A
         };
 
         static ChannelType()
@@ -1888,6 +1897,7 @@ namespace FamiStudio
         public static bool IsEPSMSquareChannel(int type) => type >= EPSMSquare1 && type <= EPSMSquare3;
         public static bool IsEPSMFmChannel(int type) => type >= EPSMFm1 && type <= EPSMFm6;
         public static bool IsEPSMRythmChannel(int type) => type >= EPSMrythm1 && type <= EPSMrythm6;
+        public static bool IsF4AChannel(int type) => type == F4A;
 
     }
 

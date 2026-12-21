@@ -592,6 +592,8 @@ namespace FamiStudio
                 case ChannelType.EPSMrythm5:
                 case ChannelType.EPSMrythm6:
                     return new ChannelStateEPSMRythm(this, apuIdx, channelType, tuning, pal);
+                case ChannelType.F4A:
+                    return new ChannelStateF4A(this, apuIdx, channelType, tuning, pal);
             }
 
             Debug.Assert(false);

@@ -1382,8 +1382,12 @@ famistudio_init:
     iny
     lda (@music_data_ptr),y
     sta famistudio_f4a_list_hi
+    lda famistudio_expansion_mask
+    and #FAMISTUDIO_EXP_F4A_MASK
+    beq @skip_f4a_reset ; Only touch $41E0 if the project actually uses F4A.
     lda #$01 ; RESET
     sta FAMISTUDIO_F4A_CTRL
+@skip_f4a_reset:
 .endif
 
     lda #$80 ; Previous pulse period MSB, to not write it when not changed

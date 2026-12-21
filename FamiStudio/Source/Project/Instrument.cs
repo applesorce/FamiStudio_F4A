@@ -15,6 +15,7 @@ namespace FamiStudio
         private string folderName;
         private Project project;
         private Dictionary<int, DPCMSampleMapping> samplesMapping;
+        private Dictionary<int, F4ASampleMapping> f4aMappings; // F4A instruments only.
 
         // FDS
         private byte    fdsMasterVolume = FdsMasterVolumeType.Volume100;
@@ -90,6 +91,8 @@ namespace FamiStudio
         public bool IsN163    => expansion == ExpansionType.N163;
         public bool IsS5B     => expansion == ExpansionType.S5B;
         public bool IsEpsm    => expansion == ExpansionType.EPSM;
+        public bool IsF4A     => expansion == ExpansionType.F4A;
+        public Dictionary<int, F4ASampleMapping> F4AMappings => f4aMappings;
 
         public Envelope VolumeEnvelope          => envelopes[EnvelopeType.Volume];
         public Envelope PitchEnvelope           => envelopes[EnvelopeType.Pitch];
@@ -143,6 +146,10 @@ namespace FamiStudio
             else if (expansion == ExpansionType.None)
             {
                 samplesMapping = new Dictionary<int, DPCMSampleMapping>();
+            }
+            else if (expansion == ExpansionType.F4A)
+            {
+                f4aMappings = new Dictionary<int, F4ASampleMapping>();
             }
         }
 
@@ -708,6 +715,66 @@ namespace FamiStudio
             samplesMapping.Remove(note);
         }
 
+        public F4ASampleMapping MapF4ASample(int note, DPCMSample sample, int deltaN = 0, int level = 255, bool loop = false)
+        {
+            Debug.Assert(IsF4A && Note.IsMusicalNote(note));
+
+            if (sample != null)
+            {
+                var mapping = new F4ASampleMapping();
+                mapping.Sample = sample;
+                mapping.DeltaN = deltaN;
+                mapping.Level  = level;
+                mapping.Loop   = loop;
+                f4aMappings[note] = mapping;
+                return mapping;
+            }
+
+            return null;
+        }
+
+        public void UnmapF4ASample(int note)
+        {
+            f4aMappings.Remove(note);
+        }
+
+        public F4ASampleMapping GetF4AMapping(int note)
+        {
+            if (f4aMappings != null)
+            {
+                f4aMappings.TryGetValue(note, out var mapping);
+                return mapping;
+            }
+
+            return null;
+        }
+
+        public void ReplaceSampleInF4AMappings(DPCMSample oldSample, DPCMSample newSample)
+        {
+            if (f4aMappings == null)
+                return;
+
+            var toRemove = new List<int>();
+
+            foreach (var kv in f4aMappings)
+            {
+                if (kv.Value.Sample == oldSample)
+                {
+                    kv.Value.Sample = newSample;
+                    if (newSample == null)
+                        toRemove.Add(kv.Key);
+                }
+            }
+
+            foreach (var k in toRemove)
+                f4aMappings.Remove(k);
+        }
+
+        public void DeleteAllF4AMappings()
+        {
+            f4aMappings?.Clear();
+        }
+
         public DPCMSampleMapping GetDPCMMapping(int note)
         {
             if (samplesMapping != null)
@@ -888,6 +955,15 @@ namespace FamiStudio
             Debug.Assert(
                 expansion != ExpansionType.None && samplesMapping == null ||
                 expansion == ExpansionType.None && samplesMapping != null);
+            Debug.Assert(IsF4A == (f4aMappings != null));
+
+            if (f4aMappings != null)
+            {
+                foreach (var kv in f4aMappings)
+                {
+                    Debug.Assert(kv.Value != null && kv.Value.Sample != null && project.Samples.Contains(kv.Value.Sample));
+                }
+            }
 
             if (samplesMapping != null)
             {
@@ -1155,6 +1231,42 @@ namespace FamiStudio
                             kv.Value.Serialize(buffer);
                         }
                     }
+                }
+            }
+
+            if (IsF4A)
+            {
+                // F4A instruments only exist in projects saved with a F4A-aware version (20+), no version check needed.
+                if (buffer.IsReading)
+                    f4aMappings = new Dictionary<int, F4ASampleMapping>();
+
+                var mappingCount = f4aMappings.Count;
+                buffer.Serialize(ref mappingCount);
+
+                if (buffer.IsReading)
+                {
+                    var mappingNotes = new int[mappingCount];
+                    for (var i = 0; i < mappingCount; i++)
+                        buffer.Serialize(ref mappingNotes[i]);
+
+                    for (var i = 0; i < mappingCount; i++)
+                    {
+                        var mapping = new F4ASampleMapping();
+                        mapping.Serialize(buffer);
+                        if (mapping.Sample != null)
+                            f4aMappings[mappingNotes[i]] = mapping;
+                    }
+                }
+                else
+                {
+                    foreach (var kv in f4aMappings)
+                    {
+                        var note = kv.Key;
+                        buffer.Serialize(ref note);
+                    }
+
+                    foreach (var kv in f4aMappings)
+                        kv.Value.Serialize(buffer);
                 }
             }
 

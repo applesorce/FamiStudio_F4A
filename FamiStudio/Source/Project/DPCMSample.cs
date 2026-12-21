@@ -801,4 +801,26 @@ namespace FamiStudio
             return strings;
         }
     };
+
+    // Maps a note of an F4A instrument to a sample (the same sample objects as DPCM, only the WAV source is used).
+    public class F4ASampleMapping
+    {
+        private DPCMSample sample;
+        private int  deltaN = 0;   // 0 = automatic, derived from the sample rate of the source.
+        private int  level  = 255; // 0..255, F4A register $41EB.
+        private bool loop   = false;
+
+        public DPCMSample Sample { get => sample; set => sample = value; }
+        public int  DeltaN { get => deltaN; set => deltaN = value; }
+        public int  Level  { get => level;  set => level  = value; }
+        public bool Loop   { get => loop;   set => loop   = value; }
+
+        public void Serialize(ProjectBuffer buffer)
+        {
+            buffer.Serialize(ref sample);
+            buffer.Serialize(ref deltaN);
+            buffer.Serialize(ref level);
+            buffer.Serialize(ref loop);
+        }
+    }
 }

@@ -98,9 +98,10 @@ namespace FamiStudio
 
         public int Tuning { get => tuning; set => tuning = value; }
 
-        public bool UsesAnyExpansionAudio       => (expansionMask != ExpansionType.NoneMask);
-        public bool UsesSingleExpansionAudio    => (Utils.NumberOfSetBits(expansionMask) == 1);
-        public bool UsesMultipleExpansionAudios => (Utils.NumberOfSetBits(expansionMask) > 1);
+        // F4A is independent of the number of standard Famicom expansion chips, so it is excluded from these.
+        public bool UsesAnyExpansionAudio       => ((expansionMask & ExpansionType.AllMask) != ExpansionType.NoneMask);
+        public bool UsesSingleExpansionAudio    => (Utils.NumberOfSetBits(expansionMask & ExpansionType.AllMask) == 1);
+        public bool UsesMultipleExpansionAudios => (Utils.NumberOfSetBits(expansionMask & ExpansionType.AllMask) > 1);
 
         public bool UsesFdsExpansion   => (expansionMask & ExpansionType.FdsMask) != 0;
         public bool UsesN163Expansion  => (expansionMask & ExpansionType.N163Mask) != 0;
@@ -109,6 +110,7 @@ namespace FamiStudio
         public bool UsesMmc5Expansion  => (expansionMask & ExpansionType.Mmc5Mask) != 0;
         public bool UsesS5BExpansion   => (expansionMask & ExpansionType.S5BMask) != 0;
         public bool UsesEPSMExpansion  => (expansionMask & ExpansionType.EPSMMask) != 0;
+        public bool UsesF4AExpansion   => (expansionMask & ExpansionType.F4AMask) != 0;
 
         public bool OutputsStereoAudio => UsesEPSMExpansion;
         public bool HasAnyFolders => folders.Count > 0;
@@ -659,6 +661,10 @@ namespace FamiStudio
                 {
                     inst.ReplaceSampleInAllMappings(oldSample, newSample);
                 }
+                else if (inst.IsF4A)
+                {
+                    inst.ReplaceSampleInF4AMappings(oldSample, newSample);
+                }
             }
         }
 
@@ -675,6 +681,10 @@ namespace FamiStudio
                 if (inst.HasAnyMappedSamples)
                 {
                     inst.DeleteAllMappings();
+                }
+                else if (inst.IsF4A)
+                {
+                    inst.DeleteAllF4AMappings();
                 }
             }
 
@@ -1106,6 +1116,9 @@ namespace FamiStudio
 
             if (ChannelType.GetExpansionTypeForChannelType(channelType) == ExpansionType.EPSM)
                 return (expansionMask & ExpansionType.EPSMMask) != 0;
+
+            if (ChannelType.GetExpansionTypeForChannelType(channelType) == ExpansionType.F4A)
+                return (expansionMask & ExpansionType.F4AMask) != 0;
 
             Debug.Assert(false);
 
@@ -3207,9 +3220,10 @@ namespace FamiStudio
         public const int N163  = 5;
         public const int S5B   = 6;
         public const int EPSM  = 7;
+        public const int F4A   = 8;
         public const int Start = 1;
-        public const int End   = 7;
-        public const int Count = 8;
+        public const int End   = 8;
+        public const int Count = 9;
 
         public const int NoneMask = 0;
         public const int Vrc6Mask = (1 << 0);
@@ -3219,8 +3233,11 @@ namespace FamiStudio
         public const int N163Mask = (1 << 4);
         public const int S5BMask  = (1 << 5);
         public const int EPSMMask = (1 << 6);
+        public const int F4AMask  = (1 << 7);
 
+        // Standard Famicom expansion audio chips. F4A is not included, it is independent of the chip count.
         public const int AllMask  = Vrc6Mask | Vrc7Mask | FdsMask | Mmc5Mask | N163Mask | S5BMask | EPSMMask;
+        public const int AllWithF4AMask = AllMask | F4AMask;
 
         // Use these to display to user
         public static LocalizedString[] LocalizedNames = new LocalizedString[Count];
@@ -3236,7 +3253,8 @@ namespace FamiStudio
             "MMC5",
             "N163",
             "S5B",
-            "EPSM"
+            "EPSM",
+            "F4A"
         };
 
         // TODO: This is really UI specific, move somewhere else...
@@ -3249,7 +3267,8 @@ namespace FamiStudio
             "Instrument",
             "InstrumentNamco",
             "InstrumentSunsoft",
-            "InstrumentEPSM"
+            "InstrumentEPSM",
+            "Instrument"
         };
 
         public static LocalizedString NoneName;
@@ -3264,7 +3283,7 @@ namespace FamiStudio
 
         public static bool NeedsExpansionInstrument(int value)
         {
-            return value == Fds || value == N163 || value == Vrc6 || value == Vrc7 || value == S5B || value == EPSM;
+            return value == Fds || value == N163 || value == Vrc6 || value == Vrc7 || value == S5B || value == EPSM || value == F4A;
         }
 
         // Makes sure all the bits set in "sub" are also set in "reference".
@@ -3291,6 +3310,7 @@ namespace FamiStudio
             if ((mask & ExpansionType.N163Mask) != 0) return N163;
             if ((mask & ExpansionType.S5BMask)  != 0) return S5B;
             if ((mask & ExpansionType.EPSMMask) != 0) return EPSM;
+            if ((mask & ExpansionType.F4AMask)  != 0) return F4A;
 
             return None;
         }
@@ -3417,7 +3437,8 @@ namespace FamiStudio
             new ExpansionMixer(0.0f,  -5.0f, 14000),    // Mmc5
             new ExpansionMixer(0.0f, -15.0f, 14000),    // N163
             new ExpansionMixer(0.0f,  -5.0f, 14000),    // S5B
-            new ExpansionMixer(0.0f,  -5.0f, 14000)     // EPSM
+            new ExpansionMixer(0.0f,  -5.0f, 14000),    // EPSM
+            new ExpansionMixer(0.0f,  -5.0f, 14000)     // F4A
         };
     }
 }
