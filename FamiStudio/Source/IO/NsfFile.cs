@@ -516,13 +516,13 @@ namespace FamiStudio
                     nsfBytes.InsertRange(0, headerBytes);
                 }
 
-                if (f4aLayout != null && Path.GetExtension(filename).ToLowerInvariant() == ".nsfp")
+                if (Path.GetExtension(filename).ToLowerInvariant() == ".nsfp")
                 {
                     // NSFP container : the NSF and the F4A data (PVI) in a single file.
-                    var pvi  = F4AExport.BuildPvi(f4aLayout);
+                    var pvi  = f4aLayout != null ? F4AExport.BuildPvi(f4aLayout) : null;
                     var nsfp = F4AExport.BuildNsfp(nsfBytes.ToArray(), pvi);
                     File.WriteAllBytes(filename, nsfp);
-                    Log.LogMessage(LogSeverity.Info, $"NSFP export successful, final file size {nsfp.Length} bytes (NSF {nsfBytes.Count} bytes, F4A data {f4aLayout.Data.Length} bytes).");
+                    Log.LogMessage(LogSeverity.Info, $"NSFP export successful, final file size {nsfp.Length} bytes (NSF {nsfBytes.Count} bytes, F4A data {(f4aLayout != null ? f4aLayout.Data.Length : 0)} bytes).");
                 }
                 else
                 {

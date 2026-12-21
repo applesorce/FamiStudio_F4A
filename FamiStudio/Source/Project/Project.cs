@@ -1348,12 +1348,31 @@ namespace FamiStudio
             ConditionalSortSamples();
         }
 
+        // Samples that go in the DPCM banks. Samples only used by F4A instruments (ADPCM) are not DPCM data.
+        private List<DPCMSample> GetDpcmPackableSamples()
+        {
+            if (!UsesF4AExpansion)
+                return samples;
+
+            var dpcmSamples = new List<DPCMSample>();
+            foreach (var inst in instruments)
+                inst.GetTotalMappedSampleSize(dpcmSamples);
+
+            var result = new List<DPCMSample>();
+            foreach (var s in samples)
+            {
+                if (dpcmSamples.Contains(s))
+                    result.Add(s);
+            }
+            return result;
+        }
+
         public int GetTotalSampleSize()
         {
             lock (DPCMSample.ProcessedDataLock)
             {
                 int size = 0;
-                foreach (var sample in samples)
+                foreach (var sample in GetDpcmPackableSamples())
                     size += sample.ProcessedData.Length;
                 return Math.Min(MaxMappedSampleSize, size);
             }
@@ -1379,7 +1398,7 @@ namespace FamiStudio
         {
             var rnd = new Random(seed);
             var randomizedSamples = new List<DPCMSample>();
-            randomizedSamples.AddRange(samples);
+            randomizedSamples.AddRange(GetDpcmPackableSamples());
 
             for (int i = 0; i < randomizedSamples.Count; i++)
             {
@@ -1489,7 +1508,7 @@ namespace FamiStudio
         {
             var samplesInBank = new List<DPCMSample>(samples.Count);
 
-            foreach (var s in samples)
+            foreach (var s in GetDpcmPackableSamples())
             {
                 if (s.Bank == bank)
                     samplesInBank.Add(s);

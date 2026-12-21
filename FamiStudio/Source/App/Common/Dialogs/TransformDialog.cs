@@ -194,6 +194,7 @@ namespace FamiStudio
                 if (unassignUnusedSamples)
                 {
                     app.Project.UnmapUnusedSamples();
+                    app.Project.UnmapUnusedF4ASamples();
                 }
 
                 if (deleteUnusedSamples)

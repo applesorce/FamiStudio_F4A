@@ -100,6 +100,7 @@ namespace FamiStudio
 
         private const int MaxDPMCSampleMappingsBase = 63;
         private const int MaxDPMCSampleMappingsExt  = 255;
+        private const int MaxF4AMappings = SingleByteNoteMax - SingleByteNoteMin; // Mapping index is a single-byte note value (13..), so 63 unique mappings.
 
         private bool usesFamiTrackerTempo = false;
         private bool usesVolumeTrack = false;
@@ -907,9 +908,9 @@ namespace FamiStudio
 
                         if (!f4aMappingIndices.ContainsKey(key))
                         {
-                            if (f4aMappingIndices.Count >= MaxDPMCSampleMappingsExt)
+                            if (f4aMappingIndices.Count >= MaxF4AMappings)
                             {
-                                Log.LogMessage(LogSeverity.Error, $"The limit of {MaxDPMCSampleMappingsExt} unique F4A sample mappings has been reached. Some samples will not be played correctly.");
+                                Log.LogMessage(LogSeverity.Error, $"The limit of {MaxF4AMappings} unique F4A sample mappings has been reached. Some samples will not be played correctly.");
                                 break;
                             }
 
